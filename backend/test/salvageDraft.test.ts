@@ -38,6 +38,14 @@ describe("Récupération d'un dossier agent mal saisi", () => {
     expect(result.data.notesComplementaires?.length).toBeLessThanOrEqual(2000);
   });
 
+  it("comprend « 363 » comme 36,3 °C et garde « Autres plages » sans précision", () => {
+    const result = salvageDraft({ temperatureC: 363, availabilities: [{ autrePrecision: "" }] });
+
+    expect(result.droppedFields).toEqual([]);
+    expect(result.data.temperatureC).toBeCloseTo(36.3);
+    expect(result.data.availabilities).toEqual([{ autrePrecision: "Non précisé (saisie terrain)" }]);
+  });
+
   it("refuse toujours un corps qui n'est pas un dossier", () => {
     expect(() => salvageDraft("texte")).toThrow(ValidationError);
     expect(() => salvageDraft([1, 2])).toThrow(ValidationError);

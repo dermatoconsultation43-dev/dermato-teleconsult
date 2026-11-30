@@ -2,6 +2,7 @@ import { prisma } from "../../db/client.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../lib/errors.js";
 import { upsertDraft } from "../consultations/consultations.service.js";
 import type { ConsultationDraftInput } from "../consultations/consultations.schemas.js";
+import { UNSPECIFIED_AVAILABILITY } from "./salvageDraft.js";
 
 // Sépare "prénom" du reste sur le premier espace — heuristique volontairement
 // simple : nomComplet est un champ texte libre saisi par l'agent, on n'a aucune
@@ -105,6 +106,22 @@ export async function createOrUpdateWalkInDraft(adminId: string, clientUuid: str
   }
 
   return upsertDraft(patientId, clientUuid, input);
+}
+
+// L'envoi final exige au moins une disponibilité (voir submitConsultation). Sur le
+// terrain, la personne vue n'a souvent pas de créneau à donner, et un dossier saisi
+// hors ligne dont la disponibilité a été écartée (voir salvageDraft.ts) resterait
+// bloqué en brouillon pour toujours : le téléphone ne renvoie plus le brouillon une
+// fois reçu, seulement l'envoi final. On enregistre donc « Non précisé » à la place.
+export async function ensureWalkInAvailability(consultationId: string): Promise<void> {
+  const consultation = await prisma.consultation.findUnique({
+    where: { id: consultationId },
+    select: { status: true, _count: { select: { availabilities: true } } },
+  });
+  if (!consultation || consultation.status !== "draft" || consultation._count.availabilities > 0) return;
+  await prisma.consultationAvailability.create({
+    data: { consultationId, autrePrecision: UNSPECIFIED_AVAILABILITY },
+  });
 }
 
 export { resolveWalkInPatientId };

@@ -53,7 +53,36 @@ function truncate(text: string, maxLength: number): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
-export function salvageDraft(body: unknown): SalvagedDraft {
+// Disponibilité enregistrée quand l'agent a coché « Autres plages » sans rien
+// préciser, ou n'a rien coché : l'envoi final en exige au moins une (voir
+// consultations.service.ts#submitConsultation et agent.service.ts#ensureWalkInAvailability).
+export const UNSPECIFIED_AVAILABILITY = "Non précisé (saisie terrain)";
+
+// Corrige les erreurs de saisie dont l'intention est sans ambiguïté, avant de
+// valider : constatées en pratique sur des dizaines de dossiers terrain.
+function normalizeFieldInput(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  const input: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+
+  // « 363 » tapé sans virgule pour 36,3 °C : aucune température corporelle
+  // plausible ne s'écrit autrement avec trois chiffres.
+  if (typeof input.temperatureC === "number" && input.temperatureC >= 300 && input.temperatureC <= 450) {
+    input.temperatureC = input.temperatureC / 10;
+  }
+
+  if (Array.isArray(input.availabilities)) {
+    input.availabilities = input.availabilities.map((choice) => {
+      if (typeof choice !== "object" || choice === null) return choice;
+      const { availabilityId, autrePrecision } = choice as { availabilityId?: unknown; autrePrecision?: unknown };
+      const hasPrecision = typeof autrePrecision === "string" && autrePrecision.trim() !== "";
+      return availabilityId || hasPrecision ? choice : { ...choice, autrePrecision: UNSPECIFIED_AVAILABILITY };
+    });
+  }
+  return input;
+}
+
+export function salvageDraft(rawBody: unknown): SalvagedDraft {
+  const body = normalizeFieldInput(rawBody);
   const strict = consultationDraftSchema.safeParse(body);
   if (strict.success) return { data: strict.data, droppedFields: [] };
 

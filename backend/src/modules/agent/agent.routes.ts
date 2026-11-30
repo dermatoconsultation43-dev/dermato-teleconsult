@@ -9,7 +9,7 @@ import { consentSchema, consultationIdParamsSchema, upsertDraftParamsSchema } fr
 import { getConsultation, recordConsent, submitConsultation } from "../consultations/consultations.service.js";
 import { consultationIdParamSchema, photoIdParamsSchema, uploadPhotoBodySchema } from "../photos/photos.schemas.js";
 import { deletePhoto, getPhotoStream, uploadPhoto } from "../photos/photos.service.js";
-import { createOrUpdateWalkInDraft, resolveWalkInPatientId } from "./agent.service.js";
+import { createOrUpdateWalkInDraft, ensureWalkInAvailability, resolveWalkInPatientId } from "./agent.service.js";
 import { salvageDraft } from "./salvageDraft.js";
 
 // Espace "agent terrain" : un admin authentifié saisit un dossier complet pour une
@@ -72,6 +72,7 @@ agentConsultationsRouter.post(
 agentConsultationsRouter.post("/:id/submit", validate({ params: consultationIdParamsSchema }), async (req, res, next) => {
   try {
     const patientId = await resolveWalkInPatientId(req.params.id);
+    await ensureWalkInAvailability(req.params.id);
     const consultation = await submitConsultation(patientId, req.params.id);
     res.status(200).json(consultation);
   } catch (error) {

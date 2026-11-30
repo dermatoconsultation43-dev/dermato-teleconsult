@@ -139,6 +139,54 @@ describe("Parcours agent terrain", () => {
     expect(stored.notesComplementaires).toContain("Email : « aucun »");
   });
 
+  it("soumet un dossier terrain arrivé sans disponibilité, avec « Non précisé »", async () => {
+    // Cas réel : des dossiers dont la disponibilité avait été écartée restaient en
+    // brouillon, car le téléphone ne renvoie plus le brouillon, seulement l'envoi final.
+    const agent = await createAdmin();
+    const draft = await request(app)
+      .put(`/api/v1/admin/agent-consultations/draft/${randomUUID()}`)
+      .set("Authorization", agent.authHeader)
+      .send({
+        nomComplet: "CAM_MMP0041",
+        sexe: "F",
+        age: 30,
+        motif: "Taches sur le cou",
+        demangeaison: "non",
+        photosQualiteConfirmee: true,
+        lesionTypes: [{ code: "plaie" }],
+        temperatureC: 363,
+      });
+    expect(draft.status).toBe(200);
+    const consultationId = draft.body.id as string;
+
+    for (const slot of ["vue_generale", "vue_rapprochee"] as const) {
+      const upload = await request(app)
+        .post(`/api/v1/admin/agent-consultations/${consultationId}/photos`)
+        .set("Authorization", agent.authHeader)
+        .field("slot", slot)
+        .attach("file", Buffer.from("fake-jpeg-bytes"), { filename: `${slot}.jpg`, contentType: "image/jpeg" });
+      expect(upload.status).toBe(201);
+    }
+    await request(app)
+      .post(`/api/v1/admin/agent-consultations/${consultationId}/consent`)
+      .set("Authorization", agent.authHeader)
+      .send({ consentTextVersion: "v1.0-test" });
+
+    const submit = await request(app)
+      .post(`/api/v1/admin/agent-consultations/${consultationId}/submit`)
+      .set("Authorization", agent.authHeader)
+      .send();
+
+    expect(submit.status).toBe(200);
+    const stored = await prisma.consultation.findUniqueOrThrow({
+      where: { id: consultationId },
+      include: { availabilities: true },
+    });
+    expect(stored.status).toBe("pending");
+    expect(Number(stored.temperatureC)).toBeCloseTo(36.3);
+    expect(stored.availabilities.map((a) => a.autrePrecision)).toEqual(["Non précisé (saisie terrain)"]);
+  });
+
   it("refuse de créer un dossier terrain avec le numéro d'un compte patient déjà inscrit", async () => {
     const patient = await createPatient(app);
     const registeredPatient = await prisma.patient.findUniqueOrThrow({ where: { id: patient.patientId } });
