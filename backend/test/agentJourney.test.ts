@@ -121,6 +121,24 @@ describe("Parcours agent terrain", () => {
     expect(second.patientId).toBe(first.patientId);
   });
 
+  it("enregistre un dossier terrain malgré un champ mal saisi, en gardant la valeur dans les notes", async () => {
+    // Cas réel : 133 dossiers saisis hors ligne restaient bloqués sur un téléphone
+    // ("Corps de requête invalide") à cause d'un seul champ facultatif mal formé.
+    const agent = await createAdmin();
+
+    const response = await request(app)
+      .put(`/api/v1/admin/agent-consultations/draft/${randomUUID()}`)
+      .set("Authorization", agent.authHeader)
+      .send({ nomComplet: "CAM_MMP0301", motif: "Plaques sur le cou", emailContact: "aucun", poidsKg: null });
+
+    expect(response.status).toBe(200);
+    const stored = await prisma.consultation.findUniqueOrThrow({ where: { id: response.body.id } });
+    expect(stored.nomComplet).toBe("CAM_MMP0301");
+    expect(stored.motif).toBe("Plaques sur le cou");
+    expect(stored.emailContact).toBeNull();
+    expect(stored.notesComplementaires).toContain("Email : « aucun »");
+  });
+
   it("refuse de créer un dossier terrain avec le numéro d'un compte patient déjà inscrit", async () => {
     const patient = await createPatient(app);
     const registeredPatient = await prisma.patient.findUniqueOrThrow({ where: { id: patient.patientId } });

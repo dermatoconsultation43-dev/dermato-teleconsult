@@ -4,16 +4,13 @@ import { requireAdmin } from "../../middleware/rbac.js";
 import { validate } from "../../middleware/validate.js";
 import { uploadPhotoMiddleware } from "../../middleware/upload.js";
 import { ValidationError } from "../../lib/errors.js";
-import {
-  consentSchema,
-  consultationDraftSchema,
-  consultationIdParamsSchema,
-  upsertDraftParamsSchema,
-} from "../consultations/consultations.schemas.js";
+import { logger } from "../../lib/logger.js";
+import { consentSchema, consultationIdParamsSchema, upsertDraftParamsSchema } from "../consultations/consultations.schemas.js";
 import { getConsultation, recordConsent, submitConsultation } from "../consultations/consultations.service.js";
 import { consultationIdParamSchema, photoIdParamsSchema, uploadPhotoBodySchema } from "../photos/photos.schemas.js";
 import { deletePhoto, getPhotoStream, uploadPhoto } from "../photos/photos.service.js";
 import { createOrUpdateWalkInDraft, resolveWalkInPatientId } from "./agent.service.js";
+import { salvageDraft } from "./salvageDraft.js";
 
 // Espace "agent terrain" : un admin authentifié saisit un dossier complet pour une
 // personne qui n'a (et n'aura jamais) de compte Firebase propre — voir
@@ -28,10 +25,19 @@ agentConsultationsRouter.use(authenticate, requireAdmin);
 
 agentConsultationsRouter.put(
   "/draft/:clientUuid",
-  validate({ params: upsertDraftParamsSchema, body: consultationDraftSchema }),
+  // Corps validé par salvageDraft plutôt que par validate() : un champ mal saisi
+  // hors ligne ne doit pas bloquer tout le dossier sur le téléphone (voir salvageDraft.ts).
+  validate({ params: upsertDraftParamsSchema }),
   async (req, res, next) => {
     try {
-      const consultation = await createOrUpdateWalkInDraft(req.auth!.admin!.id, req.params.clientUuid, req.body);
+      const { data, droppedFields } = salvageDraft(req.body);
+      if (droppedFields.length > 0) {
+        logger.warn(
+          { clientUuid: req.params.clientUuid, droppedFields },
+          "Dossier agent enregistré sans ses champs mal saisis (valeurs conservées dans les notes)",
+        );
+      }
+      const consultation = await createOrUpdateWalkInDraft(req.auth!.admin!.id, req.params.clientUuid, data);
       res.status(200).json(consultation);
     } catch (error) {
       next(error);
