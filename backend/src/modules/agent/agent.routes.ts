@@ -6,7 +6,12 @@ import { uploadPhotoMiddleware } from "../../middleware/upload.js";
 import { ValidationError } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { consentSchema, consultationIdParamsSchema, upsertDraftParamsSchema } from "../consultations/consultations.schemas.js";
-import { getConsultation, recordConsent, submitConsultation } from "../consultations/consultations.service.js";
+import {
+  getConsultation,
+  recordConsent,
+  scheduleReportRegeneration,
+  submitConsultation,
+} from "../consultations/consultations.service.js";
 import { consultationIdParamSchema, photoIdParamsSchema, uploadPhotoBodySchema } from "../photos/photos.schemas.js";
 import { deletePhoto, getPhotoStream, uploadPhoto } from "../photos/photos.service.js";
 import { createOrUpdateWalkInDraft, ensureWalkInAvailability, resolveWalkInPatientId } from "./agent.service.js";
@@ -90,12 +95,14 @@ agentConsultationsRouter.post(
     try {
       if (!req.file) throw new ValidationError("Fichier photo manquant.");
       const patientId = await resolveWalkInPatientId(req.params.consultationId);
-      const photo = await uploadPhoto(patientId, req.params.consultationId, {
-        slot: req.body.slot,
-        mimeType: req.file.mimetype,
-        sizeBytes: req.file.size,
-        buffer: req.file.buffer,
-      });
+      const photo = await uploadPhoto(
+        patientId,
+        req.params.consultationId,
+        { slot: req.body.slot, mimeType: req.file.mimetype, sizeBytes: req.file.size, buffer: req.file.buffer },
+        { allowPendingConsultation: true },
+      );
+      // Sans effet sur un brouillon : le PDF n'existe qu'une fois le dossier envoyé.
+      scheduleReportRegeneration(req.params.consultationId);
       res.status(201).json(photo);
     } catch (error) {
       next(error);

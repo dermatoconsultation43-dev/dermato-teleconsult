@@ -276,6 +276,27 @@ export async function uploadReportPdfToDrive(buffer: Buffer, fileName: string): 
   return { fileId: response.data.id };
 }
 
+// Remplace le PDF récapitulatif d'un dossier déjà envoyé (photos arrivées après
+// l'envoi, voir consultations.service.ts#scheduleReportRegeneration) : le nouveau
+// est déposé d'abord, puis les anciens du même nom sont supprimés — un doublon
+// vaut mieux qu'un dossier sans PDF si la suppression échoue.
+export async function replaceReportPdfInDrive(buffer: Buffer, fileName: string): Promise<void> {
+  const { fileId } = await uploadReportPdfToDrive(buffer, fileName);
+  const escapedName = fileName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const previous = await drive.files.list({
+    q: `name = '${escapedName}' and '${env.GOOGLE_DRIVE_PHOTOS_FOLDER_ID}' in parents and trashed = false`,
+    fields: "files(id)",
+    pageSize: 20,
+  });
+  for (const file of previous.data.files ?? []) {
+    if (file.id && file.id !== fileId) {
+      await deleteDriveFile(file.id).catch((error) =>
+        logger.warn({ err: error, fileId: file.id }, "Ancien PDF récapitulatif non supprimé de Drive"),
+      );
+    }
+  }
+}
+
 // ---------- Conclusion médicale (admin) ----------
 //
 // Document séparé du rapport patient ci-dessus : rédigé par l'admin après examen

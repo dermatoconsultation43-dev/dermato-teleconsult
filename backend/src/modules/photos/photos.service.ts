@@ -30,9 +30,17 @@ export async function uploadPhoto(
   patientId: string,
   consultationId: string,
   input: { slot: PhotoSlot; mimeType: string; sizeBytes: number; buffer: Buffer },
+  // Agent terrain uniquement : un dossier saisi hors ligne peut avoir été envoyé
+  // avant que toutes ses photos ne passent (connexion coupée en cours de route).
+  // Tant que le dermatologue ne l'a pas encore pris en charge, ses photos restantes
+  // sont acceptées plutôt que perdues — elles n'existent que sur le téléphone.
+  options: { allowPendingConsultation?: boolean } = {},
 ) {
   const consultation = await assertOwnedDraftConsultation(consultationId, patientId);
-  if (consultation.status !== ConsultationStatus.draft) {
+  const acceptsPhotos =
+    consultation.status === ConsultationStatus.draft ||
+    (options.allowPendingConsultation === true && consultation.status === ConsultationStatus.pending);
+  if (!acceptsPhotos) {
     throw new ConflictError("Impossible d'ajouter une photo à une consultation déjà soumise.");
   }
 

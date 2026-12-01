@@ -187,6 +187,54 @@ describe("Parcours agent terrain", () => {
     expect(stored.availabilities.map((a) => a.autrePrecision)).toEqual(["Non précisé (saisie terrain)"]);
   });
 
+  it("accepte les photos restantes d'un dossier terrain déjà envoyé mais pas encore traité", async () => {
+    // Cas réel : connexion coupée pendant la synchro, le dossier a été envoyé avant
+    // que ses photos ne passent — elles n'existaient plus que sur le téléphone.
+    const agent = await createAdmin();
+    const draft = await request(app)
+      .put(`/api/v1/admin/agent-consultations/draft/${randomUUID()}`)
+      .set("Authorization", agent.authHeader)
+      .send({
+        nomComplet: "CAM_MMP0415",
+        sexe: "M",
+        age: 41,
+        motif: "Plaques sur le dos",
+        demangeaison: "nuit",
+        photosQualiteConfirmee: true,
+        lesionTypes: [{ code: "plaie" }],
+      });
+    const consultationId = draft.body.id as string;
+    await request(app)
+      .post(`/api/v1/admin/agent-consultations/${consultationId}/consent`)
+      .set("Authorization", agent.authHeader)
+      .send({ consentTextVersion: "v1.0-test" });
+    await prisma.photo.create({
+      data: {
+        consultationId,
+        slot: "vue_generale",
+        driveFileId: `fake-drive-file-${randomUUID()}`,
+        mimeType: "image/jpeg",
+        status: "uploaded",
+        uploadedAt: new Date(),
+      },
+    });
+    const submit = await request(app)
+      .post(`/api/v1/admin/agent-consultations/${consultationId}/submit`)
+      .set("Authorization", agent.authHeader)
+      .send();
+    expect(submit.status).toBe(200);
+
+    const latePhoto = await request(app)
+      .post(`/api/v1/admin/agent-consultations/${consultationId}/photos`)
+      .set("Authorization", agent.authHeader)
+      .field("slot", "vue_rapprochee")
+      .attach("file", Buffer.from("fake-jpeg-bytes"), { filename: "vue_rapprochee.jpg", contentType: "image/jpeg" });
+
+    expect(latePhoto.status).toBe(201);
+    const photos = await prisma.photo.findMany({ where: { consultationId, deletedAt: null } });
+    expect(photos.map((p) => p.slot).sort()).toEqual(["vue_generale", "vue_rapprochee"]);
+  });
+
   it("refuse de créer un dossier terrain avec le numéro d'un compte patient déjà inscrit", async () => {
     const patient = await createPatient(app);
     const registeredPatient = await prisma.patient.findUniqueOrThrow({ where: { id: patient.patientId } });

@@ -3,7 +3,13 @@ import { prisma } from "../../db/client.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../lib/errors.js";
 import { notifyConsultationSubmitted } from "../../services/notifications.js";
 import { appendConsultationRow } from "../../services/googleSheets.js";
-import { buildReportFileName, generateConsultationReportPdf, uploadReportPdfToDrive } from "../../services/pdfReport.js";
+import {
+  buildReportFileName,
+  generateConsultationReportPdf,
+  replaceReportPdfInDrive,
+  uploadReportPdfToDrive,
+} from "../../services/pdfReport.js";
+import { env } from "../../config/env.js";
 import { logger } from "../../lib/logger.js";
 import type { ConsultationDraftInput } from "./consultations.schemas.js";
 
@@ -296,4 +302,35 @@ export async function submitConsultation(patientId: string, id: string) {
   }
 
   return omitAdminOnlyFields(updated);
+}
+
+// Photos arrivées après l'envoi d'un dossier agent (voir photos.service.ts, option
+// allowPendingConsultation) : le PDF déposé à l'envoi ne les contient pas. On le
+// régénère, une seule fois pour toutes les photos reçues coup sur coup (un dossier
+// en a souvent 2 à 5), et jamais de façon bloquante pour l'envoi de la photo.
+const REPORT_REGENERATION_DELAY_MS = 20_000;
+const pendingRegenerations = new Map<string, NodeJS.Timeout>();
+
+export function scheduleReportRegeneration(consultationId: string): void {
+  if (env.NODE_ENV === "test") return;
+  clearTimeout(pendingRegenerations.get(consultationId));
+  const timer = setTimeout(() => {
+    pendingRegenerations.delete(consultationId);
+    regenerateReportPdf(consultationId).catch((error) =>
+      logger.error({ err: error, consultationId }, "Échec de la régénération du rapport PDF"),
+    );
+  }, REPORT_REGENERATION_DELAY_MS);
+  timer.unref();
+  pendingRegenerations.set(consultationId, timer);
+}
+
+async function regenerateReportPdf(consultationId: string): Promise<void> {
+  const consultation = await prisma.consultation.findUnique({ where: { id: consultationId }, include: consultationInclude });
+  if (!consultation || consultation.status === ConsultationStatus.draft) return;
+  const patient = await prisma.patient.findUnique({
+    where: { id: consultation.patientId },
+    select: { telephone: true, email: true },
+  });
+  const pdfBuffer = await generateConsultationReportPdf(consultation, patient);
+  await replaceReportPdfInDrive(pdfBuffer, buildReportFileName(consultation));
 }
